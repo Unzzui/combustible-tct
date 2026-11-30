@@ -232,6 +232,51 @@ def test_inicio_incremental_deriva_cliente_desde_tarjeta_si_falta_columna():
                                       cliente="799127") == "2024-01-01"
 
 
+def test_inicio_incremental_filtra_por_producto():
+    # misma patente/cliente con Diésel y BlueMax en fechas distintas: cada producto
+    # lleva su propio avance incremental.
+    maestro = _df({
+        "Patente": ["THJG-11", "THJG-11"],
+        "Cliente": ["754405", "754405"],
+        "Producto": ["Diésel", "BlueMax"],
+        "Fecha Transacción": [pd.Timestamp("2026-08-20"), pd.Timestamp("2026-05-10")],
+    })
+    assert almacen.inicio_incremental(maestro, "THJG-11", "2024-01-01",
+                                      cliente="754405", producto="Diésel",
+                                      overlap_dias=7) == "2026-08-13"
+    assert almacen.inicio_incremental(maestro, "THJG-11", "2024-01-01",
+                                      cliente="754405", producto="BlueMax",
+                                      overlap_dias=7) == "2026-05-03"
+
+
+def test_inicio_incremental_producto_nuevo_usa_default():
+    # Regresión clave del backfill BlueMax: el maestro solo tiene Diésel (al día),
+    # pero para BlueMax no hay filas -> default (backfill completo), NO la fecha de
+    # Diésel. Sin el filtro por producto, BlueMax arrancaría tarde y se perdería todo
+    # el histórico previo a la última carga de Diésel.
+    maestro = _df({
+        "Patente": ["THJG-11"],
+        "Cliente": ["754405"],
+        "Producto": ["Diésel"],
+        "Fecha Transacción": [pd.Timestamp("2026-08-20")],
+    })
+    assert almacen.inicio_incremental(maestro, "THJG-11", "2024-01-01",
+                                      cliente="754405", producto="BlueMax") == "2024-01-01"
+
+
+def test_inicio_incremental_maestro_sin_columna_producto_ignora_filtro():
+    # Maestro viejo sin columna Producto: el filtro por producto se omite (no revienta)
+    # y se usa el avance por patente/cliente como antes.
+    maestro = _df({
+        "Patente": ["THJG-11"],
+        "Cliente": ["754405"],
+        "Fecha Transacción": [pd.Timestamp("2026-08-20")],
+    })
+    assert almacen.inicio_incremental(maestro, "THJG-11", "2024-01-01",
+                                      cliente="754405", producto="BlueMax",
+                                      overlap_dias=7) == "2026-08-13"
+
+
 def test_fusionar_conserva_columna_cliente_y_ambos_clientes():
     maestro = _df({
         "Patente": ["THJG-11"],
