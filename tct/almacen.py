@@ -136,8 +136,13 @@ def aplicar_correcciones(df):
 
 
 def fusionar(maestro, nuevos) -> pd.DataFrame:
-    """Une maestro + nuevos y deduplica por (Patente, N° de guía), quedándose con
-    la última versión. Ordena por patente y fecha. Aplica correcciones de RUT."""
+    """Une maestro + nuevos y deduplica por (Patente, N° de guía, Producto),
+    quedándose con la última versión. Ordena por patente y fecha. Aplica correcciones.
+
+    El Producto es parte de la clave a propósito: una MISMA guía/boleta cubre varios
+    productos (p. ej. Diésel + BlueMax cargados juntos), así que (Patente, Guía) NO es
+    único. Sin el Producto en la clave, al fusionar BlueMax las filas pisaban las de
+    Diésel de la misma guía (keep='last') y se perdía el histórico de Diésel."""
     marcos = [asegurar_cliente(df) for df in (maestro, nuevos)
               if df is not None and not df.empty]
     if not marcos:
@@ -149,7 +154,7 @@ def fusionar(maestro, nuevos) -> pd.DataFrame:
     # SRYH-63) no colapsaría con la copia ya reasignada (WDHG-23) y quedaría
     # duplicada. Aplicándola antes, ambas quedan en WDHG-23 y el dedup las une.
     total = aplicar_correcciones(total)
-    subset = [c for c in (COL_PATENTE, COL_GUIA) if c in total.columns]
+    subset = [c for c in (COL_PATENTE, COL_GUIA, COL_PRODUCTO) if c in total.columns]
     if subset:
         total = total.drop_duplicates(subset=subset, keep="last")
     orden = [c for c in (COL_PATENTE, COL_FECHA) if c in total.columns]

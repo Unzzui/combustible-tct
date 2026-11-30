@@ -121,6 +121,50 @@ def test_fusionar_deduplica_por_guia_y_conserva_ultima():
     assert set(total["Guía de Despacho"]) == {111, 222, 333}
 
 
+def test_fusionar_no_colapsa_diesel_y_bluemax_misma_guia():
+    """Regresión: una misma guía/boleta trae Diésel Y BlueMax (se cargan juntos).
+    El dedup NO debe colapsarlas (Producto es parte de la clave); si lo hiciera,
+    al fusionar BlueMax se perdería el Diésel de esa guía (keep='last')."""
+    maestro = _df({
+        "Patente": ["PDRF-74"],
+        "Guía de Despacho": [500],
+        "Producto": ["Diésel"],
+        "Fecha Transacción": [pd.Timestamp("2026-05-01")],
+        "Monto": [50000],
+    })
+    nuevos = _df({
+        "Patente": ["PDRF-74"],
+        "Guía de Despacho": [500],               # MISMA guía que el Diésel del maestro
+        "Producto": ["BlueMax"],
+        "Fecha Transacción": [pd.Timestamp("2026-05-01")],
+        "Monto": [8000],
+    })
+    total = almacen.fusionar(maestro, nuevos)
+    assert len(total) == 2                        # Diésel y BlueMax conviven
+    assert set(total["Producto"]) == {"Diésel", "BlueMax"}
+
+
+def test_fusionar_dedup_mismo_producto_misma_guia_conserva_ultima():
+    """Con Producto en la clave, una re-descarga del MISMO producto/guía sí deduplica."""
+    maestro = _df({
+        "Patente": ["PDRF-74"],
+        "Guía de Despacho": [500],
+        "Producto": ["BlueMax"],
+        "Fecha Transacción": [pd.Timestamp("2026-05-01")],
+        "Monto": [8000],
+    })
+    nuevos = _df({
+        "Patente": ["PDRF-74"],
+        "Guía de Despacho": [500],
+        "Producto": ["BlueMax"],
+        "Fecha Transacción": [pd.Timestamp("2026-05-01")],
+        "Monto": [8500],                          # versión corregida, debe ganar
+    })
+    total = almacen.fusionar(maestro, nuevos)
+    assert len(total) == 1
+    assert int(total.iloc[0]["Monto"]) == 8500
+
+
 def test_fusionar_sin_maestro_devuelve_solo_nuevos():
     nuevos = _df({"Patente": ["A-1"], "Guía de Despacho": [9], "Fecha Transacción": [pd.Timestamp("2025-01-01")]})
     total = almacen.fusionar(None, nuevos)
