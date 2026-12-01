@@ -13,16 +13,6 @@ log = logging.getLogger("tct")
 
 CARPETA_SALIDA = "data"
 FLOTA_POR_DEFECTO = "data/Flota.xlsx"
-
-# Productos a descargar por patente. El informe de detalle del portal filtra por el
-# NOMBRE del producto (campo glosaProd), no por el código `prod`, así que basta con
-# pedir cada glosa. Diésel y BlueMax comparten patente, tarjeta y esquema de columnas
-# (incluida la columna 'Producto' que ya trae el xlsx), así que entran al mismo maestro;
-# el avance incremental se lleva por (patente, cliente, producto). Lubricantes NO se
-# incluye: en el portal es otro informe (Compras Lubricantes) con otra estructura.
-# Configurable por env (coma-separado) por si hay que acotar o ampliar sin recompilar.
-PRODUCTOS = [p.strip() for p in os.getenv("TCT_PRODUCTOS", "Diésel,BlueMax").split(",")
-             if p.strip()]
 PARQUET = "data/consolidado.parquet"
 XLSX = "data/consolidado.xlsx"
 
@@ -156,25 +146,17 @@ def _descargar_cliente(sesion, ticket, patentes, codigo, maestro, args):
     """
     marcos, fallidas = [], []
     for patente in patentes:
-        # Un sólo sleep por patente (abajo), no por producto: los 2-4 POST de una
-        # patente van seguidos y recién ahí se espera, para no duplicar el tiempo
-        # total de corrida al sumar BlueMax. El avance incremental es por producto,
-        # así que una patente sin BlueMax igual pide su rango (devuelve vacío, barato).
-        for glosa in PRODUCTOS:
-            desde_p = almacen.inicio_incremental(maestro, patente, args.desde,
-                                                 cliente=codigo, producto=glosa)
-            try:
-                df = scraper.descargar_patente_df(sesion, ticket, patente, desde_p,
-                                                  args.hasta, glosa_prod=glosa)
-                if not df.empty and codigo is not None:
-                    df[almacen.COL_CLIENTE] = codigo
-                marcos.append(df)
-                log.info("OK %s [%s] cliente %s desde %s (%d filas)",
-                         patente, glosa, codigo, desde_p, len(df))
-            except Exception as e:  # tolerancia: anota y sigue
-                etiqueta = f"{patente}/{glosa}"
-                fallidas.append(f"{etiqueta}/{codigo}" if codigo is not None else etiqueta)
-                log.error("FALLO %s [%s] cliente %s: %s", patente, glosa, codigo, e)
+        desde_p = almacen.inicio_incremental(maestro, patente, args.desde, cliente=codigo)
+        try:
+            df = scraper.descargar_patente_df(sesion, ticket, patente, desde_p, args.hasta)
+            if not df.empty and codigo is not None:
+                df[almacen.COL_CLIENTE] = codigo
+            marcos.append(df)
+            log.info("OK %s cliente %s desde %s (%d filas)",
+                     patente, codigo, desde_p, len(df))
+        except Exception as e:  # tolerancia: anota y sigue
+            fallidas.append(f"{patente}/{codigo}" if codigo is not None else patente)
+            log.error("FALLO %s cliente %s: %s", patente, codigo, e)
         # Cortesía con el servidor + anti-bloqueo: sleep configurable con jitter
         # para no golpear a ritmo constante toda la flota.
         base = float(os.getenv("TCT_SLEEP_SEG", "3.0"))

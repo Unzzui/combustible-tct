@@ -15,7 +15,6 @@ COL_PATENTE = "Patente"
 COL_CLIENTE = "Cliente"
 COL_TARJETA = "Tarjeta"
 COL_RUT_CHOFER = "Rut Chofer"
-COL_PRODUCTO = "Producto"
 
 # Correcciones de RUT del chofer: (patente, rut_en_portal, rut_correcto). Misma
 # persona registrada con dos RUT distintos en el portal; se normaliza al correcto.
@@ -75,21 +74,15 @@ def leer_maestro(ruta_parquet: str):
 
 
 def inicio_incremental(maestro, patente: str, default_inicio: str,
-                       cliente: str | None = None, producto: str | None = None,
-                       overlap_dias: int = 7) -> str:
-    """Fecha (YYYY-MM-DD) desde la que descargar para una patente (y cliente/producto).
+                       cliente: str | None = None, overlap_dias: int = 7) -> str:
+    """Fecha (YYYY-MM-DD) desde la que descargar para una patente (y cliente).
 
-    Si el maestro ya tiene filas de esa patente —y, si se indica `cliente`/`producto`,
-    de ese cliente/producto— parte unos días antes de su última transacción (solape
-    para no perder cargas que entraron tarde). Si no, usa `default_inicio` (backfill).
+    Si el maestro ya tiene filas de esa patente —y, si se indica `cliente`, de ese
+    cliente— parte unos días antes de su última transacción (solape para no perder
+    cargas que entraron tarde). Si no, usa `default_inicio` (backfill completo).
 
     El filtro por cliente es clave: una misma patente puede existir bajo dos
     clientes distintos y cada uno lleva su propio avance incremental.
-
-    El filtro por producto es igual de clave desde que se bajan varios productos
-    (Diésel, BlueMax): cada producto lleva su propio avance. Sin él, el primer
-    backfill de BlueMax partiría desde la última fecha de Diésel y se perdería todo
-    el histórico BlueMax previo a esa fecha.
     """
     if maestro is None or COL_FECHA not in maestro.columns:
         return default_inicio
@@ -102,10 +95,6 @@ def inicio_incremental(maestro, patente: str, default_inicio: str,
         sub = asegurar_cliente(sub)
         sub = sub[sub[COL_CLIENTE].astype(str) == str(cliente)]
         if sub.empty:                   # patente existe, pero no en este cliente
-            return default_inicio
-    if producto is not None and COL_PRODUCTO in sub.columns:
-        sub = sub[sub[COL_PRODUCTO].astype(str) == str(producto)]
-        if sub.empty:                   # patente/cliente existe, pero no este producto
             return default_inicio
     ultima = pd.to_datetime(sub[COL_FECHA]).max()
     inicio = (ultima - pd.Timedelta(days=overlap_dias)).date()
@@ -136,13 +125,8 @@ def aplicar_correcciones(df):
 
 
 def fusionar(maestro, nuevos) -> pd.DataFrame:
-    """Une maestro + nuevos y deduplica por (Patente, N° de guía, Producto),
-    quedándose con la última versión. Ordena por patente y fecha. Aplica correcciones.
-
-    El Producto es parte de la clave a propósito: una MISMA guía/boleta cubre varios
-    productos (p. ej. Diésel + BlueMax cargados juntos), así que (Patente, Guía) NO es
-    único. Sin el Producto en la clave, al fusionar BlueMax las filas pisaban las de
-    Diésel de la misma guía (keep='last') y se perdía el histórico de Diésel."""
+    """Une maestro + nuevos y deduplica por (Patente, N° de guía), quedándose con
+    la última versión. Ordena por patente y fecha. Aplica correcciones de RUT."""
     marcos = [asegurar_cliente(df) for df in (maestro, nuevos)
               if df is not None and not df.empty]
     if not marcos:
@@ -154,7 +138,7 @@ def fusionar(maestro, nuevos) -> pd.DataFrame:
     # SRYH-63) no colapsaría con la copia ya reasignada (WDHG-23) y quedaría
     # duplicada. Aplicándola antes, ambas quedan en WDHG-23 y el dedup las une.
     total = aplicar_correcciones(total)
-    subset = [c for c in (COL_PATENTE, COL_GUIA, COL_PRODUCTO) if c in total.columns]
+    subset = [c for c in (COL_PATENTE, COL_GUIA) if c in total.columns]
     if subset:
         total = total.drop_duplicates(subset=subset, keep="last")
     orden = [c for c in (COL_PATENTE, COL_FECHA) if c in total.columns]
